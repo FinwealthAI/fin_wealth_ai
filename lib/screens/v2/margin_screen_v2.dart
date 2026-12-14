@@ -192,6 +192,7 @@ class _MarginScreenV2State extends State<MarginScreenV2>
   MarginResult? _t1Cache;
   double _t1SimC = 0;
   bool _computing = false;
+  String? _computeError;
   Timer? _computeDebounce;
 
   @override
@@ -199,6 +200,7 @@ class _MarginScreenV2State extends State<MarginScreenV2>
     super.initState();
     _loadMarginParams();
     _stocks.add(MarginStock());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _doCompute());
   }
 
   @override
@@ -216,7 +218,10 @@ class _MarginScreenV2State extends State<MarginScreenV2>
 
   Future<void> _doCompute() async {
     if (!mounted) return;
-    setState(() => _computing = true);
+    setState(() {
+      _computing = true;
+      _computeError = null;
+    });
     try {
       final dio = context.read<InvestmentOpportunitiesRepository>().dio;
       final t0Payload = _buildMarginPayload(_cash, _stocks);
@@ -232,9 +237,15 @@ class _MarginScreenV2State extends State<MarginScreenV2>
         _t1Cache = _parseMarginResult(results[1].data as Map<String, dynamic>, simState.simC);
         _t1SimC = simState.simC;
         _computing = false;
+        _computeError = null;
       });
     } catch (_) {
-      if (mounted) setState(() => _computing = false);
+      if (mounted) {
+        setState(() {
+          _computing = false;
+          _computeError = 'Không tải được dữ liệu danh mục. Vui lòng thử lại.';
+        });
+      }
     }
   }
 
@@ -521,11 +532,40 @@ class _MarginScreenV2State extends State<MarginScreenV2>
       body: TabBarView(
         controller: _tab,
         children: [
-          t0 == null ? const Center(child: CircularProgressIndicator()) : _buildT0Tab(t0),
-          t1 == null ? const Center(child: CircularProgressIndicator()) : _buildT1Tab(t1, t1SimC),
+          t0 == null ? _buildComputePlaceholder() : _buildT0Tab(t0),
+          t1 == null ? _buildComputePlaceholder() : _buildT1Tab(t1, t1SimC),
         ],
       ),
     );
+  }
+
+  Widget _buildComputePlaceholder() {
+    if (_computeError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off, size: 48, color: Colors.white38),
+              const SizedBox(height: 12),
+              Text(
+                _computeError!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 14),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: AppColors.brandPrimary),
+                onPressed: _doCompute,
+                child: const Text('Thử lại'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return const Center(child: CircularProgressIndicator());
   }
 
   // ─── T0 tab ───────────────────────────────────────────────────────────────
