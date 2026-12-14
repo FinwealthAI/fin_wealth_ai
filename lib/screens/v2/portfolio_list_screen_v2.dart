@@ -4,9 +4,11 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../config/api_config.dart';
 import '../../respositories/auth_repository.dart';
+import '../../services/portfolio_alias_service.dart';
 import '../../theme/theme.dart';
 import '../../widgets/common/common.dart';
 import 'margin_screen_v2.dart';
+import 'portfolio_alias_screen_v2.dart';
 import 'stock_detail_screen_v2.dart';
 
 /// Màn "Quản lý danh mục" — liệt kê các danh mục đã lưu (UserMarginProfile)
@@ -24,6 +26,7 @@ class PortfolioListScreenV2 extends StatefulWidget {
 
 class _PortfolioListScreenV2State extends State<PortfolioListScreenV2> {
   List<_Account> _accounts = const [];
+  Map<int, String> _realNames = const {};
   bool _loading = true;
   String? _error;
   bool _isGuest = false;
@@ -63,9 +66,12 @@ class _PortfolioListScreenV2State extends State<PortfolioListScreenV2> {
           .whereType<Map>()
           .map((e) => _Account.fromJson(Map<String, dynamic>.from(e)))
           .toList();
+      // Tên thật chỉ có trên máy này; server chỉ giữ bí danh.
+      final real = await PortfolioAliasService.instance.realNames();
       if (!mounted) return;
       setState(() {
         _accounts = accounts;
+        _realNames = real;
         _loading = false;
       });
     } catch (e) {
@@ -84,6 +90,13 @@ class _PortfolioListScreenV2State extends State<PortfolioListScreenV2> {
     if (mounted) _load(); // làm mới khi quay lại (có thể vừa lưu danh mục)
   }
 
+  Future<void> _openAliases() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => PortfolioAliasScreenV2(dio: _dio())),
+    );
+    if (mounted) _load();
+  }
+
   void _openTicker(String ticker) {
     if (ticker.isEmpty) return;
     Navigator.of(context).push(
@@ -99,6 +112,12 @@ class _PortfolioListScreenV2State extends State<PortfolioListScreenV2> {
         title: 'Quản lý danh mục',
         subtitle: _loading ? null : '${_accounts.length} danh mục',
         actions: [
+          if (!_isGuest)
+            IconButton(
+              icon: const Icon(Icons.badge_outlined),
+              tooltip: 'Bí danh danh mục',
+              onPressed: _openAliases,
+            ),
           IconButton(
             icon: const Icon(Icons.calculate_outlined),
             tooltip: 'Trình giả lập Margin',
@@ -154,7 +173,9 @@ class _PortfolioListScreenV2State extends State<PortfolioListScreenV2> {
       itemCount: _accounts.length,
       itemBuilder: (_, i) => _AccountCard(
         account: _accounts[i],
+        realName: _realNames[_accounts[i].id],
         onOpenTicker: _openTicker,
+        onAlias: _openAliases,
         onEdit: _openMarginSimulator,
       ),
     );
@@ -210,12 +231,16 @@ class _PortfolioListScreenV2State extends State<PortfolioListScreenV2> {
 
 class _AccountCard extends StatelessWidget {
   final _Account account;
+  final String? realName;
   final void Function(String ticker) onOpenTicker;
   final VoidCallback onEdit;
+  final VoidCallback onAlias;
   const _AccountCard({
     required this.account,
+    this.realName,
     required this.onOpenTicker,
     required this.onEdit,
+    required this.onAlias,
   });
 
   @override
@@ -234,7 +259,7 @@ class _AccountCard extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text(account.name,
+                child: Text(realName ?? account.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -249,6 +274,19 @@ class _AccountCard extends StatelessWidget {
                 onPressed: onEdit,
               ),
             ],
+          ),
+          InkWell(
+            onTap: onAlias,
+            child: Text(
+              realName != null
+                  ? 'Finwealth và Mr.Wealth thấy: ${account.name}'
+                  : 'Đặt bí danh để không gửi tên thật lên Finwealth',
+              style: TextStyle(
+                  color: realName != null
+                      ? AppColors.darkTextMuted
+                      : AppColors.brandPrimaryDark,
+                  fontSize: 11.5),
+            ),
           ),
           const SizedBox(height: 2),
           const Text('Tài sản ròng (NAV)',

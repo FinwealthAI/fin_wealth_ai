@@ -5,7 +5,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:dio/dio.dart';
 import '../../config/api_config.dart';
 import '../../respositories/investment_opportunities_repository.dart';
+import '../../services/portfolio_alias_service.dart';
 import '../../theme/theme.dart';
+import 'portfolio_alias_screen_v2.dart' show AliasDialog;
 
 // ─── Data models ──────────────────────────────────────────────────────────────
 
@@ -297,54 +299,60 @@ class _MarginScreenV2State extends State<MarginScreenV2>
     );
   }
 
-  // id & name được set khi user load 1 profile, dùng để update thay vì tạo mới
+  // id & name được set khi user load 1 profile, dùng để update thay vì tạo mới.
+  // _activeProfileName: tên hiện trên máy (tên thật nếu đã đặt); _activeServerName: bí danh trên server.
   int? _activeProfileId;
   String? _activeProfileName;
+  String? _activeServerName;
 
-  Future<void> _showSaveDialog() async {
-    final nameCtrl = TextEditingController(text: _activeProfileName ?? '');
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.darkSurface,
-        title: const Text('Lưu tài khoản', style: TextStyle(color: Colors.white)),
-        content: TextField(
-          controller: nameCtrl,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          decoration: InputDecoration(
-            hintText: 'Tên tài khoản (vd: HSC margin)',
-            hintStyle: const TextStyle(color: Colors.white38),
-            enabledBorder: OutlineInputBorder(
-              borderSide: const BorderSide(color: Colors.white24),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderSide: const BorderSide(color: AppColors.brandPrimaryDark),
-              borderRadius: BorderRadius.circular(8),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Huỷ', style: TextStyle(color: Colors.white54)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.brandPrimaryDark),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Lưu'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    final name = nameCtrl.text.trim();
-    if (name.isEmpty) return;
-    await _doSave(name);
+  /// Tên các danh mục khác trên server (để bí danh không trùng).
+  Future<List<String>> _otherServerNames(Dio dio) async {
+    try {
+      final resp = await dio.get(ApiConfig.marginProfiles);
+      final list = (resp.data is Map ? resp.data['profiles'] as List? : null) ?? const [];
+      return [
+        for (final p in list.whereType<Map>())
+          if (p['id'] != _activeProfileId) '${p['account_name'] ?? ''}'
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 
-  Future<void> _doSave(String name) async {
+  Future<void> _showSaveDialog() async {
+    final dio = context.read<InvestmentOpportunitiesRepository>().dio;
+    final svc = PortfolioAliasService.instance;
+    final others = await _otherServerNames(dio);
+    var alias = _activeServerName ?? '';
+    var fromRadar = false;
+    // Danh mục đã nối với một người bên comm-radar thì dùng bí danh của người đó.
+    if (_activeProfileId != null) {
+      try {
+        final e = await svc.entry(_activeProfileId!);
+        if ((e?.personKey ?? '').isNotEmpty) {
+          final wanted = svc.wantedAlias(e, alias, await svc.table());
+          fromRadar = wanted != alias;
+          alias = wanted;
+        }
+      } catch (_) {/* comm-radar lỗi thì giữ bí danh cũ */}
+    }
+    final hasReal = _activeProfileName != null && _activeProfileName != _activeServerName;
+    if (alias.isEmpty || (!fromRadar && !hasReal && _activeServerName != null)) {
+      // Chưa có bí danh, hoặc tên trên server có thể là tên thật: đề xuất "Danh mục N".
+      alias = PortfolioAliasService.defaultAlias(others);
+    }
+    if (!mounted) return;
+    final realCtrl = TextEditingController(text: _activeProfileName ?? '');
+    final aliasCtrl = TextEditingController(text: alias);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AliasDialog(realCtrl: realCtrl, aliasCtrl: aliasCtrl, title: 'Lưu tài khoản'),
+    );
+    if (confirmed != true || !mounted) return;
+    await _doSave(realCtrl.text.trim(), PortfolioAliasService.uniqueAlias(aliasCtrl.text, others));
+  }
+
+  Future<void> _doSave(String name, String alias) async {
     try {
       final dio = context.read<InvestmentOpportunitiesRepository>().dio;
       final portfolio = _stocks.map((s) => {
@@ -358,17 +366,20 @@ class _MarginScreenV2State extends State<MarginScreenV2>
       }).toList();
       final body = {
         if (_activeProfileId != null) 'id': _activeProfileId,
-        'account_name': name,
+        'account_name': alias, // server chỉ nhận bí danh
         'cash_balance': _cash,
         'credit_limit': _creditLimit,
         'mm_ratio': _mmRatio,
         'portfolio_data': portfolio,
       };
       final resp = await dio.post(ApiConfig.marginProfiles, data: body);
+      final id = (resp.data is Map ? resp.data['id'] as int? : null) ?? _activeProfileId;
+      if (id != null) await PortfolioAliasService.instance.setRealName(id, name, alias: alias);
       if (!mounted) return;
       setState(() {
-        _activeProfileId = resp.data['id'] as int?;
+        _activeProfileId = id;
         _activeProfileName = name;
+        _activeServerName = alias;
       });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('Đã lưu "$name"'),
@@ -390,6 +401,8 @@ class _MarginScreenV2State extends State<MarginScreenV2>
       final resp = await dio.get(ApiConfig.marginProfiles, queryParameters: {'id': id});
       if (resp.data is! Map) return;
       final data = resp.data as Map;
+      final serverName = '${data['account_name'] ?? ''}';
+      final shown = await PortfolioAliasService.instance.displayName(id, serverName);
       final portfolio = (data['portfolio_data'] as List?) ?? const [];
       final stocks = portfolio.map<MarginStock>((p) {
         final m = p as Map;
@@ -406,7 +419,8 @@ class _MarginScreenV2State extends State<MarginScreenV2>
       if (!mounted) return;
       setState(() {
         _activeProfileId = id;
-        _activeProfileName = data['account_name'] as String?;
+        _activeProfileName = shown;
+        _activeServerName = serverName;
         _cash = (data['cash_balance'] as num?)?.toDouble() ?? _cash;
         _creditLimit = (data['credit_limit'] as num?)?.toDouble() ?? _creditLimit;
         _mmRatio = (data['mm_ratio'] as num?)?.toDouble() ?? _mmRatio;
@@ -421,7 +435,7 @@ class _MarginScreenV2State extends State<MarginScreenV2>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Đã tải tài khoản "${data['account_name']}"'),
+            content: Text('Đã tải tài khoản "$shown"'),
             backgroundColor: AppColors.brandPrimaryDark,
             duration: const Duration(seconds: 2),
           ),
@@ -1770,6 +1784,7 @@ class _ProfileLoaderSheet extends StatefulWidget {
 
 class _ProfileLoaderSheetState extends State<_ProfileLoaderSheet> {
   List<Map<String, dynamic>>? _profiles;
+  Map<int, String> _realNames = const {};
   Object? _err;
 
   @override
@@ -1782,8 +1797,12 @@ class _ProfileLoaderSheetState extends State<_ProfileLoaderSheet> {
     try {
       final resp = await widget.dio.get(ApiConfig.marginProfiles);
       final list = (resp.data['profiles'] as List?) ?? const [];
+      final real = await PortfolioAliasService.instance.realNames();
       if (mounted) {
-        setState(() => _profiles = list.cast<Map<String, dynamic>>());
+        setState(() {
+          _profiles = list.cast<Map<String, dynamic>>();
+          _realNames = real;
+        });
       }
     } catch (e) {
       if (mounted) setState(() => _err = e);
@@ -1840,13 +1859,15 @@ class _ProfileLoaderSheetState extends State<_ProfileLoaderSheet> {
                   separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
                   itemBuilder: (_, i) {
                     final p = _profiles![i];
+                    final real = _realNames[p['id']];
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.account_balance_wallet_outlined,
                           color: AppColors.brandPrimaryDark),
-                      title: Text(p['account_name'] as String? ?? 'Không tên',
+                      title: Text(real ?? p['account_name'] as String? ?? 'Không tên',
                           style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
                       subtitle: Text(
+                        '${real != null ? 'Bí danh: ${p['account_name']} · ' : ''}'
                         'Tiền: ${_fmt((p['cash_balance'] as num?)?.toDouble() ?? 0)} · ${p['stock_count'] ?? 0} mã',
                         style: const TextStyle(color: Colors.white54, fontSize: 12),
                       ),
