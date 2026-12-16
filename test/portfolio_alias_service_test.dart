@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:fin_wealth/services/portfolio_alias_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -153,6 +154,34 @@ void main() {
         ]
       });
       expect(t.people.map((p) => p.key), ['ok']);
+    });
+  });
+
+  group('báo lỗi comm-radar', () {
+    DioException err(DioExceptionType type, [int? code]) {
+      final req = RequestOptions(path: 'https://radar.example/internal/aliases');
+      return DioException(
+          requestOptions: req,
+          type: type,
+          response: code == null ? null : Response(requestOptions: req, statusCode: code));
+    }
+
+    test('theo mã HTTP', () {
+      expect(DioRadarClient.describeError(err(DioExceptionType.badResponse, 401)), 'comm-radar từ chối token');
+      expect(DioRadarClient.describeError(err(DioExceptionType.badResponse, 404)), 'comm-radar chưa có bảng bí danh');
+      expect(DioRadarClient.describeError(err(DioExceptionType.badResponse, 500)), 'comm-radar trả mã 500');
+    });
+
+    test('hết giờ chờ và lỗi mạng trên app cài máy', () {
+      expect(DioRadarClient.describeError(err(DioExceptionType.connectionTimeout)), contains('không trả lời kịp'));
+      expect(DioRadarClient.describeError(err(DioExceptionType.badCertificate)), contains('Chứng chỉ'));
+      expect(DioRadarClient.describeError(err(DioExceptionType.connectionError)), contains('Tailscale'));
+    });
+
+    test('bản web: chỉ đúng dòng CORS cần thêm cho trang đang mở', () {
+      final msg = DioRadarClient.describeError(err(DioExceptionType.connectionError),
+          web: true, origin: 'https://m.finwealth.vn');
+      expect(msg, contains('ALIASES_CORS_ORIGINS=https://m.finwealth.vn'));
     });
   });
 }

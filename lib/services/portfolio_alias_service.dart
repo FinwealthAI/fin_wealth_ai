@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Bí danh cho danh mục (UserMarginProfile).
@@ -381,8 +382,9 @@ class DioRadarClient implements RadarClient {
   DioRadarClient([Dio? dio])
       : _dio = dio ??
             Dio(BaseOptions(
-              connectTimeout: const Duration(seconds: 4),
-              receiveTimeout: const Duration(seconds: 6),
+              // Qua Tailscale, lượt đầu (đánh thức đường hầm / relay) có thể mất vài giây.
+              connectTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(seconds: 15),
             ));
   final Dio _dio;
 
@@ -410,11 +412,32 @@ class DioRadarClient implements RadarClient {
     }
   }
 
-  static String _why(DioException e) {
+  static String _why(DioException e) => describeError(e, web: kIsWeb, origin: kIsWeb ? Uri.base.origin : '');
+
+  /// Lời báo lỗi cho người dùng — tách theo nguyên nhân, không chứa địa chỉ hay token.
+  static String describeError(DioException e, {bool web = false, String origin = ''}) {
     final code = e.response?.statusCode;
     if (code == 401 || code == 403) return 'comm-radar từ chối token';
     if (code == 404) return 'comm-radar chưa có bảng bí danh';
     if (code != null) return 'comm-radar trả mã $code';
-    return 'Không kết nối được comm-radar';
+    switch (e.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.receiveTimeout:
+      case DioExceptionType.sendTimeout:
+        return 'comm-radar không trả lời kịp — máy này đã bật Tailscale chưa?';
+      case DioExceptionType.badCertificate:
+        return 'Chứng chỉ HTTPS của comm-radar không hợp lệ';
+      default:
+        break;
+    }
+    if (web) {
+      // Trình duyệt chặn lời gọi khác nguồn khi comm-radar chưa cho phép trang này (CORS), và không cho
+      // trang biết lý do — thiếu CORS và mất mạng trông giống hệt nhau.
+      final o = origin.isEmpty ? 'địa chỉ trang này' : origin;
+      return 'Trình duyệt chặn hoặc không tới được comm-radar. Thêm ALIASES_CORS_ORIGINS=$o '
+          'vào .env của comm-radar rồi khởi động lại; vẫn lỗi thì kiểm Tailscale.';
+    }
+    return 'Không kết nối được comm-radar — máy này đã bật Tailscale chưa?';
   }
+
 }

@@ -53,7 +53,7 @@ Màn hình sống trong `lib/screens/v2/` (hậu tố `_v2`): `home_screen_v2`, 
 Danh mục (UserMarginProfile) hay mang tên khách. Tên thật chỉ lưu **trên máy** (`flutter_secure_storage`, khoá `portfolio_alias_*`); server Finwealth, Mr.Wealth và MCP chỉ nhận **bí danh** (trường `account_name`). Mở trên web hay máy khác chỉ thấy bí danh.
 - Màn `portfolio_alias_screen_v2` (nút thẻ tên trên "Quản lý danh mục"): sửa tên thật / bí danh từng danh mục; đổi bí danh = đọc `margin/profiles/?id=` rồi POST lại với `account_name` mới.
 - Trình giả lập Margin lưu bằng hộp thoại hai ô (`AliasDialog`): tên thật (chỉ trên máy) và bí danh (mặc định "Danh mục N", trùng thì thêm " (2)").
-- comm-radar là **tuỳ chọn, mặc định tắt** (dự án cộng đồng, không phải ai cũng có): nhập địa chỉ `…/internal/aliases` + token đọc, rồi nối từng danh mục với một người bên comm-radar để dùng chung bí danh (gợi ý từ `POST …/match`, theo `moved` khi hai người bị gộp). Chỉ gọi API, không đọc DB của comm-radar.
+- comm-radar là **tuỳ chọn, mặc định tắt** (dự án cộng đồng, không phải ai cũng có): nhập địa chỉ `…/internal/aliases` + token đọc, rồi nối từng danh mục với một người bên comm-radar để dùng chung bí danh (gợi ý từ `POST …/match`, theo `moved` khi hai người bị gộp). Chỉ gọi API, không đọc DB của comm-radar. Bản web/PWA gọi từ trình duyệt nên comm-radar phải khai `ALIASES_CORS_ORIGINS=<địa chỉ trang>` trong `.env` của nó (thiếu thì trình duyệt chặn, app chỉ thấy lỗi mạng); `DioRadarClient.describeError` báo theo nguyên nhân (token / hết giờ chờ / chứng chỉ / CORS).
 - Không ghi log tên thật. Test: `test/portfolio_alias_service_test.dart` (tên giả, kho nhớ giả, comm-radar giả).
 
 ## Cấu hình API
